@@ -16,14 +16,20 @@
   app=1 — человек сам выбрал «Lazy Music» (вторая кнопка в Discord —
   «YouTube»): приложения нет — говорим об этом и первым даём его скачать.
 
-  Spotify и Яндекс Музыка открываются поиском по исполнителю и названию:
-  по ролику YouTube их трек узнаёт только чужая служба с ключом
-  (song.link), а ключ на открытой странице не спрятать.
+  Spotify: сразу ищем сам трек. Поиск Spotify без ключа закрыт, а ключ на
+  открытой странице не спрятать, поэтому спрашиваем открытую базу
+  ListenBrainz (исполнитель + название → трек) и каталог Apple:
+    нашли — кнопка ведёт прямо на трек;
+    ни трека, ни исполнителя не знает никто — «Трека нет на Spotify»;
+    иначе не уверены — «Найти в Spotify», поиском. Замерено 2026-12-14 на
+    40 треках: прямо — 14, «нет» — 1. «Нет» при сомнении не говорим.
+  Яндекс Музыка — только поиском: её каталог отвечает лишь адресам из
+  России и не разрешает спрашивать со страницы.
 
   Android (Chrome): intent-ссылка — система сама выбирает приложение или
   возвращает сюда с none=1. ПК: пробуем lazymusic://; приложение открылось —
   окно браузера теряет фокус; нет — через пару секунд предлагаем выбор.
-  До нажатия ничего никуда не отправляется: всё здесь, в браузере.
+  Название и исполнитель уходят ListenBrainz и Apple; о человеке — ничего.
 
   Язык — браузера: русский только у русского, остальным английский
   (страницу открывают люди из Discord, не только наши).
@@ -43,7 +49,9 @@
   a.btn { display: block; padding: 11px 14px; border-radius: 10px; text-decoration: none; font-weight: 600; margin-top: 8px; }
   a.primary { background: var(--accent); color: #fff; }
   a.ghost { background: #2a2a30; color: var(--text); }
-  a.ghost:hover { background: #34343b; }
+  a.off { color: #77777f; background: #202024; cursor: default; }
+  a.off .dot { background: #55555c !important; }
+  a.ghost:not(.off):hover { background: #34343b; }
   a.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 9px; vertical-align: 1px; }
   [hidden] { display: none !important; }
@@ -62,12 +70,83 @@
   <a class="btn primary" id="app" href="#" data-tr>Открыть в Lazy Music</a>
   <div id="services">
     <a class="btn ghost" id="yt" href="#"><span class="dot" style="background:#ff0033"></span>YouTube</a>
-    <a class="btn ghost" id="sp" href="#"><span class="dot" style="background:#1ed760"></span>Spotify</a>
-    <a class="btn ghost" id="ya" href="#"><span class="dot" style="background:#ffcc00"></span><span data-tr>Яндекс Музыка</span></a>
+    <a class="btn ghost" id="sp" href="#"><span class="dot" style="background:#1ed760"></span><span id="spt">Spotify</span></a>
+    <a class="btn ghost" id="ya" href="#"><span class="dot" style="background:#ffcc00"></span><span data-tr>Найти в Яндекс Музыке</span></a>
   </div>
   <a class="btn primary" id="get" href="#" hidden data-tr>Скачать Lazy Music</a>
 </main>
 <script>
+  // Есть ли трек на Spotify: ListenBrainz (исполнитель + название → трек), вторая база — каталог Apple.
+  function makeFinder(fetch) {
+    const JUNK = /official|video|audio|lyric|visuali[sz]er|\bm\/?v\b|\bhd\b|\bhq\b|\b4k\b|remaster|клип|видео|премьера|текст/i;
+    const tidy = s => s.replace(/[([{【『][^)\]}】』]*[)\]}】』]/g, x => JUNK.test(x) ? ' ' : x).split(/\s[|｜]\s/)[0].replace(/\s+/g, ' ').trim();
+    const bare = s => s.replace(/[([{【『「][^)\]}】』」]*[)\]}】』」]/g, ' ').replace(/\s(?:feat|ft|featuring)\.?\s.*$/i, ' ').replace(/\s+/g, ' ').trim();
+    const norm = s => bare(String(s || '')).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/ё/g, 'е').replace(/\$/g, 's').replace(/[^\p{L}\p{N}]+/gu, '');
+    const words = s => new Set(bare(String(s || '')).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/ё/g, 'е').replace(/\$/g, 's').split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1));
+    const sameArtist = (x, y) => { const a = norm(x), b = norm(y); if (!a || !b) return false; if (a.includes(b) || b.includes(a)) return true;
+      const p = words(x), q = words(y); const [s, l] = p.size < q.size ? [p, q] : [q, p]; return s.size > 0 && [...s].every(w => l.has(w)); };
+    const channel = s => s.replace(/ - Topic$/i, '').replace(/VEVO$/i, '').replace(/\s(?:official|music|channel)$/i, '').trim();
+    const lead = s => String(s || '').split(/,|&|\sи\s|\sx\s|\sfeat\.?\s|\sft\.?\s/i)[0].trim();
+    /** Как могли бы звать исполнителя и трек: ролики подписывают по-разному. */
+    function guesses(title, artist) {
+      const t = tidy(title), who = channel(artist), out = [];
+      const add = (a, n) => { a = a.trim(); n = n.trim(); if (a && n && !out.some(o => norm(o.a) === norm(a) && norm(o.n) === norm(n))) out.push({ a, n }); };
+      const cut = t.split(/\s[-–—]\s/);
+      if (cut.length > 1) {
+        const rest = cut.slice(1).join(' - ');
+        add(lead(cut[0]), bare(rest)); add(cut[0], bare(rest));
+        if (norm(cut[0]) !== norm(who)) add(lead(rest), bare(cut[0]));   // «Название - Исполнитель»
+        if (norm(rest).includes(norm(who)) && norm(who)) add(who, bare(cut[0]));
+      }
+      add(lead(who), bare(cut.length > 1 ? cut.slice(1).join(' - ') : t)); if (cut.length > 1) add(lead(who), bare(cut[0]));
+      const two = lead(who).split(' '); if (two.length === 2) add(two[1] + ' ' + two[0], bare(cut[0])); if (cut.length < 2) add(who, bare(t));
+      return out.slice(0, 8);
+    }
+    const json = async (url, opt) => { const r = await fetch(url, opt); if (!r.ok) throw new Error(r.status); return r.json(); };
+    async function brainz(list) {
+      const d = await json('https://labs.api.listenbrainz.org/spotify-id-from-metadata/json', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(list.map(g => ({ artist_name: g.a, release_name: '', track_name: g.n }))) });
+      return d.flatMap(x => x.spotify_track_ids ?? []).slice(0, 12);
+    }
+    /** Находки Apple: exact — тот же трек; any — хоть что-то похожее, «нет» говорить рано. */
+    async function apple(g, country) {
+      const d = await json(`https://itunes.apple.com/search?media=music&entity=song&limit=25&country=${country}&term=` + encodeURIComponent(g.a + ' ' + g.n));
+      const all = d.results || [];
+      const part = (x, y) => x && y && (x.includes(y) || y.includes(x));
+      return { any: all.some(x => sameArtist(x.artistName, g.a) || part(norm(x.trackName), norm(g.n))),
+        exact: all.filter(x => norm(x.trackName) === norm(g.n) && sameArtist(x.artistName, g.a)).map(x => ({ a: x.artistName, n: x.trackName })) };
+    }
+    /** → { ids } | { none: true } | {} (не узнали — пусть ищет человек) */
+    return async function find(title, artist) {
+      const g = guesses(title, artist);
+      if (!g.length) return {};
+      // Имя исполнителя YouTube переводит: «Кристофер Ларкин» при английском названии —
+      // это Christopher Larkin, и под русским именем его нет нигде
+      let sure = !(/[а-яё]/i.test(artist) && !/[а-яё]/i.test(title)), ids = [];
+      try { ids = await brainz(g); } catch { sure = false; }
+      if (ids.length) return { ids };
+      // Apple знает точную подпись — с ней спрашиваем ещё раз
+      let seen = false;
+      try {
+        for (const x of g.slice(0, 3)) {
+          const { any, exact: hits } = await apple(x, 'US');
+          seen ||= any;
+          if (!hits.length) continue;
+          const again = [];
+          for (const h of hits.slice(0, 5)) { again.push({ a: h.a, n: h.n }, { a: h.a, n: bare(h.n) }); const f = /\((?:feat|ft)\.?\s([^)]*)\)/i.exec(h.n); if (f) again.push({ a: `${h.a} feat. ${f[1]}`, n: bare(h.n) }); }
+          ids = await brainz(again);
+          if (ids.length) return { ids };
+          break;
+        }
+      } catch { sure = false; }
+      if (sure && !seen) try {
+        const a = channel(artist), d = await json('https://itunes.apple.com/search?media=music&entity=musicArtist&limit=10&term=' + encodeURIComponent(lead(a)));
+        seen = (d.results || []).some(x => sameArtist(x.artistName, a) || g.some(y => norm(x.artistName) === norm(y.a)));
+      } catch { sure = false; }
+      return sure && !seen ? { none: true } : {};
+    };
+  }
+
 (() => {
   // Надписи: русский — ключ, английский — для всех, у кого браузер не по-русски
   const english = !/^ru\b/i.test(navigator.language || '');
@@ -75,7 +154,11 @@
     'Открываю в Lazy Music…': 'Opening in Lazy Music…',
     'Открыть в Lazy Music': 'Open in Lazy Music',
     'Скачать Lazy Music': 'Download Lazy Music',
-    'Яндекс Музыка': 'Yandex Music',
+    'Найти в Яндекс Музыке': 'Search Yandex Music',
+    'Ищу на Spotify…': 'Looking on Spotify…',
+    'Открыть в Spotify': 'Open in Spotify',
+    'Найти в Spotify': 'Search Spotify',
+    'Трека нет на Spotify': 'Not on Spotify',
     'Где открыть трек?': 'Where should it open?',
     'К сожалению, ссылка сломана.': 'Sorry, this link is broken.',
     'Трек на YouTube': 'A track on YouTube',
@@ -129,6 +212,34 @@
   $('ya').href = 'https://music.yandex.ru/search?type=tracks&text=' + encodeURIComponent(query);
   // Названия нет — искать нечего
   $('sp').hidden = $('ya').hidden = !title;
+
+  // Сам трек на Spotify. Пока ищем, кнопка уже ведёт в поиск
+  if (title) {
+    const say = s => { $('spt').textContent = tr(s); };
+    say('Ищу на Spotify…');
+    const late = new Promise(ok => setTimeout(ok, 8000, {}));
+    Promise.race([makeFinder((...a) => fetch(...a))(title, artist), late]).catch(() => ({})).then(async got => {
+      // База помнит и удалённое, и соседние версии — спрашиваем сам Spotify,
+      // жив ли трек и тот ли: концерт, ремикс и замедленное — уже другие
+      const VERSION = /\b(?:live|remix|acoustic|instrumental|slowed|sped|nightcore|cover|piano|demo|karaoke|orchestral|music box|unplugged|reverb|8d|lo-?fi|remake)\b/gi;
+      const version = s => [...new Set(s.toLowerCase().match(VERSION) ?? [])].sort().join();
+      const till = Date.now() + 6000;
+      for (const id of got.ids ?? []) {
+        if (Date.now() > till) break;
+        const url = 'https://open.spotify.com/track/' + id;
+        const card = await fetch('https://open.spotify.com/oembed?url=' + encodeURIComponent(url), { signal: AbortSignal.timeout?.(3000) }).then(x => x.ok ? x.json() : null, () => null);
+        if (!card?.title || version(card.title) !== version(title)) continue;
+        $('sp').href = url;
+        say('Открыть в Spotify');
+        return;
+      }
+      if (!got.none) { say('Найти в Spotify'); return; }
+      say('Трека нет на Spotify');
+      $('sp').classList.add('off');
+      $('sp').setAttribute('aria-disabled', 'true');
+      $('sp').removeAttribute('href');
+    });
+  }
   document.title = (title ? title + ' — ' : '') + 'Lazy Music';
 
   // Выпуски — где скачать приложение для этого устройства
@@ -165,7 +276,7 @@
 
   // Нажали на другой сервис — страница тоже уходит из виду, но это не мы открылись
   let picked = false;
-  $('services').addEventListener('click', () => { picked = true; clearTimeout(timer); });
+  $('services').addEventListener('click', e => { if (e.target.closest('a[href]')) { picked = true; clearTimeout(timer); } });
 
   let opened = false;
   const done = () => {
