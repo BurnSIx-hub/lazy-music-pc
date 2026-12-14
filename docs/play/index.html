@@ -7,19 +7,23 @@
 <title>Lazy Music</title>
 <!--
   Переходник для кнопки в Discord и ссылок «Поделиться»: открыть трек в
-  Lazy Music, если она стоит, иначе — на YouTube. Discord пускает в кнопку
-  только обычные веб-ссылки, поэтому сначала сюда.
+  Lazy Music, если она стоит, иначе — выбрать, где: YouTube, Spotify или
+  Яндекс Музыка. Discord пускает в кнопку только обычные веб-ссылки,
+  поэтому сначала сюда.
 
   ?v=<id ролика>&t=<название>&a=<исполнитель>[&app=1]
 
   app=1 — человек сам выбрал «Lazy Music» (вторая кнопка в Discord —
-  «YouTube»): приложения нет — не уходим на YouTube молча, а говорим об
-  этом и даём «Скачать Lazy Music» и «Открыть на YouTube».
+  «YouTube»): приложения нет — говорим об этом и первым даём его скачать.
+
+  Spotify и Яндекс Музыка открываются поиском по исполнителю и названию:
+  по ролику YouTube их трек узнаёт только чужая служба с ключом
+  (song.link), а ключ на открытой странице не спрятать.
 
   Android (Chrome): intent-ссылка — система сама выбирает приложение или
-  запасной адрес. ПК: пробуем lazymusic://; приложение открылось — окно
-  браузера теряет фокус; нет — через пару секунд уходим на YouTube.
-  Ничего не отправляется и не собирается: всё здесь, в браузере.
+  возвращает сюда с none=1. ПК: пробуем lazymusic://; приложение открылось —
+  окно браузера теряет фокус; нет — через пару секунд предлагаем выбор.
+  До нажатия ничего никуда не отправляется: всё здесь, в браузере.
 
   Язык — браузера: русский только у русского, остальным английский
   (страницу открывают люди из Discord, не только наши).
@@ -39,6 +43,10 @@
   a.btn { display: block; padding: 11px 14px; border-radius: 10px; text-decoration: none; font-weight: 600; margin-top: 8px; }
   a.primary { background: var(--accent); color: #fff; }
   a.ghost { background: #2a2a30; color: var(--text); }
+  a.ghost:hover { background: #34343b; }
+  a.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 9px; vertical-align: 1px; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -52,8 +60,12 @@
   <p class="artist" id="artist"></p>
   <p class="status" id="status" data-tr>Открываю в Lazy Music…</p>
   <a class="btn primary" id="app" href="#" data-tr>Открыть в Lazy Music</a>
+  <div id="services">
+    <a class="btn ghost" id="yt" href="#"><span class="dot" style="background:#ff0033"></span>YouTube</a>
+    <a class="btn ghost" id="sp" href="#"><span class="dot" style="background:#1ed760"></span>Spotify</a>
+    <a class="btn ghost" id="ya" href="#"><span class="dot" style="background:#ffcc00"></span><span data-tr>Яндекс Музыка</span></a>
+  </div>
   <a class="btn primary" id="get" href="#" hidden data-tr>Скачать Lazy Music</a>
-  <a class="btn ghost" id="yt" href="#" data-tr>Открыть на YouTube</a>
 </main>
 <script>
 (() => {
@@ -63,13 +75,13 @@
     'Открываю в Lazy Music…': 'Opening in Lazy Music…',
     'Открыть в Lazy Music': 'Open in Lazy Music',
     'Скачать Lazy Music': 'Download Lazy Music',
-    'Открыть на YouTube': 'Open on YouTube',
+    'Яндекс Музыка': 'Yandex Music',
+    'Где открыть трек?': 'Where should it open?',
     'К сожалению, ссылка сломана.': 'Sorry, this link is broken.',
     'Трек на YouTube': 'A track on YouTube',
     'Lazy Music для iPhone пока нет.': 'Lazy Music isn’t available for iPhone yet.',
     'Lazy Music не установлена.': 'Lazy Music isn’t installed.',
     'Открыто в Lazy Music.': 'Opened in Lazy Music.',
-    'Приложение Lazy Music не установлено, открываю YouTube…': 'Lazy Music isn’t installed, opening YouTube…',
   };
   const tr = ru => english ? EN[ru] ?? ru : ru;
   if (english) {
@@ -89,7 +101,7 @@
   // Не похоже на ролик YouTube — делать здесь нечего
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
     $('status').textContent = tr('К сожалению, ссылка сломана.');
-    $('app').hidden = $('yt').hidden = true;
+    $('app').hidden = $('services').hidden = true;
     return;
   }
 
@@ -104,6 +116,19 @@
   $('title').textContent = title || tr('Трек на YouTube');
   $('artist').textContent = artist;
   $('yt').href = yt;
+
+  // Название ролика → запрос: без «(Official Video)», «- Topic» и VEVO.
+  // В «Исполнитель - Название» исполнитель уже есть, а канал бывает чужой
+  // (MTV) и поиск только испортит
+  const JUNK = /official|video|audio|lyric|visuali[sz]er|\bm\/?v\b|\bhd\b|\bhq\b|\b4k\b|remaster|клип|видео|премьера|текст/i;
+  const name = title.replace(/[([{【『][^)\]}】』]*[)\]}】』]/g, s => JUNK.test(s) ? ' ' : s)
+    .split(/\s[|｜]\s/)[0].replace(/\s+/g, ' ').trim() || title;
+  const who = artist.replace(/ - Topic$/i, '').replace(/VEVO$/i, '').trim();
+  const query = / [-–—] /.test(name) || name.toLowerCase().includes(who.toLowerCase()) ? name : who + ' ' + name;
+  $('sp').href = 'https://open.spotify.com/search/' + encodeURIComponent(query) + '/tracks';
+  $('ya').href = 'https://music.yandex.ru/search?type=tracks&text=' + encodeURIComponent(query);
+  // Названия нет — искать нечего
+  $('sp').hidden = $('ya').hidden = !title;
   document.title = (title ? title + ' — ' : '') + 'Lazy Music';
 
   // Выпуски — где скачать приложение для этого устройства
@@ -111,35 +136,43 @@
     ? 'https://github.com/BurnSIx-hub/lazy-music-android/releases/latest'
     : 'https://github.com/BurnSIx-hub/lazy-music-pc/releases/latest';
 
-  /** Приложения нет, а выбрали именно его — сказать и дать выбор. */
+  /** Приложения нет: выбрали именно его — сказать и первым дать скачать, иначе — где открыть. */
   const missing = () => {
-    $('status').textContent = ios ? tr('Lazy Music для iPhone пока нет.') : tr('Lazy Music не установлена.');
-    $('app').hidden = true;
+    $('status').textContent = !chosen ? tr('Где открыть трек?')
+      : ios ? tr('Lazy Music для iPhone пока нет.') : tr('Lazy Music не установлена.');
+    // На ПК «нет» — догадка: мог и не успеть ответить браузеру. Кнопку оставляем
+    $('app').hidden = none || ios || chosen;
     $('get').hidden = ios;
+    if (chosen) $('services').before($('get'));
+    else $('get').className = 'btn ghost';
   };
 
-  // Android: Chrome сам откроет приложение, а нет его — запасной адрес:
-  // YouTube, а если выбрали Lazy Music — эта же страница с пометкой «нет»
-  const fallback = chosen ? location.href.split('#')[0] + '&none=1' : yt;
+  // Android: Chrome сам откроет приложение, а нет его — эта же страница с пометкой «нет»
+  const fallback = location.href.split('#')[0] + '&none=1';
   const intent = 'intent://' + tail + '#Intent;scheme=lazymusic;package=com.lazymusic.app;S.browser_fallback_url=' +
     encodeURIComponent(fallback) + ';end';
   $('app').href = android ? intent : app;
 
   if (none) { missing(); return; }
 
-  // Lazy Music для iPhone нет — сразу на YouTube, или сказать, если выбрали её
-  if (ios) { if (chosen) missing(); else location.replace(yt); return; }
+  // Lazy Music для iPhone нет — сразу к выбору
+  if (ios) { missing(); return; }
 
   // Помним в этом браузере, что приложение уже открывалось: тогда ждём
   // дольше — человек мог задержаться на вопросе «Открыть Lazy Music?»
   let known = false;
   try { known = localStorage.getItem('lazymusic-app') === '1'; } catch (e) {}
 
+  // Нажали на другой сервис — страница тоже уходит из виду, но это не мы открылись
+  let picked = false;
+  $('services').addEventListener('click', () => { picked = true; clearTimeout(timer); });
+
   let opened = false;
   const done = () => {
     if (opened) return;
     opened = true;
     clearTimeout(timer);
+    if (picked) return;
     try { localStorage.setItem('lazymusic-app', '1'); } catch (e) {}
     $('status').textContent = tr('Открыто в Lazy Music.');
   };
@@ -147,10 +180,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) done(); });
 
   const timer = setTimeout(() => {
-    if (opened) return;
-    if (chosen) { missing(); return; }
-    $('status').textContent = tr('Приложение Lazy Music не установлено, открываю YouTube…');
-    location.replace(yt);
+    if (!opened) missing();
   }, known ? 6000 : 2500);
 
   location.href = android ? intent : app;
