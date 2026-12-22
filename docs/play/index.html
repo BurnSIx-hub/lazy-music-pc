@@ -252,7 +252,7 @@
     $('status').textContent = !chosen ? tr('Где открыть трек?')
       : ios ? tr('Lazy Music для iPhone пока нет.') : tr('Lazy Music не установлена.');
     // На ПК «нет» — догадка: мог и не успеть ответить браузеру. Кнопку оставляем
-    $('app').hidden = none || ios || chosen;
+    $('app').hidden = none || ios;
     $('get').hidden = ios;
     if (chosen) $('services').before($('get'));
     else $('get').className = 'btn ghost';
